@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Iterator
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, roc_auc_score
-from sklearn.model_selection import GridSearchCV, cross_val_score
+from sklearn.metrics import accuracy_score, f1_score, make_scorer, precision_score, recall_score, roc_auc_score
+from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import label_binarize
 
 LOGGER = logging.getLogger(__name__)
+
+
+def f1_settings(classes) -> dict:
+    """Two classes: score the last one in sorted order (1, True, "yes"). More: average over all classes."""
+    if len(classes) == 2:
+        return {"average": "binary", "pos_label": classes[1], "zero_division": 0}
+    return {"average": "macro", "zero_division": 0}
 
 
 class ModelEvaluator:
@@ -22,15 +30,14 @@ class ModelEvaluator:
         self.n_jobs = n_jobs
 
     @staticmethod
-    def _safe_roc_auc(y_true: Any, y_proba: np.ndarray) -> float:
-        """Compute ROC-AUC robustly for binary and multiclass outputs."""
-        if y_proba.ndim == 1 or y_proba.shape[1] == 1:
-            return float("nan")
-        if y_proba.shape[1] == 2:
-            return roc_auc_score(y_true, y_proba[:, 1])
-        return roc_auc_score(y_true, y_proba, multi_class="ovr", average="weighted")
+    def _roc_auc(model: Pipeline, X: pd.DataFrame, y: pd.Series) -> float:
+        """ROC-AUC, averaged one-vs-rest and weighted by class size for more than two classes."""
+        scores = model.predict_proba(X) if hasattr(model, "predict_proba") else model.decision_function(X)
+        if len(model.classes_) == 2:
+            return float(roc_auc_score(y == model.classes_[1], scores[:, 1] if scores.ndim == 2 else scores))
+        return float(roc_auc_score(label_binarize(y, classes=model.classes_), scores, average="weighted"))
 
-    def evaluate_models(
+    def iter_models(
         self,
         model_configs: dict,
         preprocessor,
@@ -38,63 +45,43 @@ class ModelEvaluator:
         y_train: pd.Series,
         X_test: pd.DataFrame,
         y_test: pd.Series,
-    ) -> tuple[pd.DataFrame, Pipeline]:
-        """Train/evaluate all model candidates and return ranked results."""
-        records: list[dict] = []
-        best_model: Pipeline | None = None
-        best_f1 = -np.inf
+    ) -> Iterator[tuple[dict, Pipeline]]:
+        """Tune each candidate and yield its scores and fitted pipeline as soon as it is ready."""
+        settings = f1_settings(np.unique(y_train))
 
         for model_name, config in model_configs.items():
             LOGGER.info("Training %s", model_name)
-            pipeline = Pipeline(
-                steps=[("preprocessor", preprocessor), ("classifier", config["estimator"])]
-            )
-
             search = GridSearchCV(
-                estimator=pipeline,
+                estimator=Pipeline(steps=[("preprocessor", preprocessor), ("classifier", config["estimator"])]),
                 param_grid=config["param_grid"],
-                scoring="f1",
+                scoring=make_scorer(f1_score, **settings),
                 cv=self.cv_folds,
                 n_jobs=self.n_jobs,
+                error_score="raise",
             )
             search.fit(X_train, y_train)
 
-            best_estimator = search.best_estimator_
-            y_pred = best_estimator.predict(X_test)
-
-            if hasattr(best_estimator, "predict_proba"):
-                y_proba = best_estimator.predict_proba(X_test)
-            else:
-                y_proba = np.array([])
-
-            cv_scores = cross_val_score(
-                best_estimator,
-                X_train,
-                y_train,
-                cv=self.cv_folds,
-                scoring="f1",
-                n_jobs=self.n_jobs,
-            )
-
-            record = {
+            model = search.best_estimator_
+            predicted = model.predict(X_test)
+            folds = [
+                float(search.cv_results_[f"split{i}_test_score"][search.best_index_]) for i in range(search.n_splits_)
+            ]
+            yield {
                 "model": model_name,
                 "best_params": search.best_params_,
-                "accuracy": accuracy_score(y_test, y_pred),
-                "precision": precision_score(y_test, y_pred, zero_division=0),
-                "recall": recall_score(y_test, y_pred, zero_division=0),
-                "f1_score": f1_score(y_test, y_pred, zero_division=0),
-                "roc_auc": self._safe_roc_auc(y_test, y_proba) if y_proba.size else float("nan"),
-                "cv_mean_f1": float(np.mean(cv_scores)),
-                "cv_std_f1": float(np.std(cv_scores)),
-            }
-            records.append(record)
+                "cv_mean_f1": float(np.mean(folds)),
+                "cv_std_f1": float(np.std(folds)),
+                "cv_fold_f1": folds,
+                "accuracy": float(accuracy_score(y_test, predicted)),
+                "precision": float(precision_score(y_test, predicted, **settings)),
+                "recall": float(recall_score(y_test, predicted, **settings)),
+                "f1_score": float(f1_score(y_test, predicted, **settings)),
+                "roc_auc": self._roc_auc(model, X_test, y_test),
+            }, model
 
-            if record["f1_score"] > best_f1:
-                best_f1 = record["f1_score"]
-                best_model = best_estimator
-
-        if best_model is None:
-            raise RuntimeError("No model was trained successfully.")
-
-        results_df = pd.DataFrame(records).sort_values(by="f1_score", ascending=False).reset_index(drop=True)
-        return results_df, best_model
+    def evaluate_models(self, *args, **kwargs) -> tuple[pd.DataFrame, Pipeline]:
+        """Evaluate every candidate; the best is chosen by cross-validation, never by its test score."""
+        results = list(self.iter_models(*args, **kwargs))
+        best_model = max(results, key=lambda result: result[0]["cv_mean_f1"])[1]
+        ranked = pd.DataFrame([record for record, _ in results])
+        return ranked.sort_values("cv_mean_f1", ascending=False, kind="stable").reset_index(drop=True), best_model

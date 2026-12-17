@@ -15,7 +15,6 @@ def get_model_configs(random_state: int = 42) -> dict:
             "estimator": LogisticRegression(max_iter=2000, random_state=random_state),
             "param_grid": {
                 "classifier__C": [0.1, 1.0, 10.0],
-                "classifier__solver": ["liblinear", "lbfgs"],
             },
         },
         "RandomForest": {
@@ -35,7 +34,7 @@ def get_model_configs(random_state: int = 42) -> dict:
             },
         },
         "SVM": {
-            "estimator": SVC(probability=True, random_state=random_state),
+            "estimator": SVC(random_state=random_state),
             "param_grid": {
                 "classifier__C": [0.5, 1.0, 2.0],
                 "classifier__kernel": ["linear", "rbf"],

@@ -8,7 +8,6 @@ from pathlib import Path
 
 import joblib
 import matplotlib.pyplot as plt
-import seaborn as sns
 
 from data_loader import DataLoader
 from evaluator import ModelEvaluator
@@ -33,17 +32,21 @@ def parse_args() -> argparse.Namespace:
 
 
 def save_comparison_plot(results_df, output_path: Path) -> None:
-    """Save model comparison bar plot based on F1 score."""
-    sns.set_theme(style="whitegrid")
-    plt.figure(figsize=(10, 5))
-    ax = sns.barplot(data=results_df, x="model", y="f1_score", palette="viridis")
-    ax.set_title("Model Comparison by F1 Score")
-    ax.set_xlabel("Model")
-    ax.set_ylabel("F1 Score")
-    plt.xticks(rotation=20)
-    plt.tight_layout()
-    plt.savefig(output_path)
-    plt.close()
+    """Save the cross-validated F1 of every model, with one dot per fold."""
+    ranked = results_df.iloc[::-1]
+    fig, ax = plt.subplots(figsize=(9, 4))
+    for row, (_, record) in enumerate(ranked.iterrows()):
+        winner = row == len(ranked) - 1
+        ax.scatter(record["cv_fold_f1"], [row] * len(record["cv_fold_f1"]), s=30, color="#9aa8a0")
+        ax.scatter(record["cv_mean_f1"], row, s=120, marker="|", linewidths=3, color="#0a7a50" if winner else "#33443c")
+    ax.set_yticks(range(len(ranked)), ranked["model"])
+    ax.set_xlabel("F1 score in cross-validation (dots: folds, bar: mean)")
+    ax.set_title("Model comparison")
+    ax.grid(axis="x", alpha=0.3)
+    ax.spines[["top", "right", "left"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=120)
+    plt.close(fig)
 
 
 def main() -> None:
@@ -58,6 +61,7 @@ def main() -> None:
         target_column=args.target,
         test_size=args.test_size,
         random_state=args.random_state,
+        cv_folds=args.cv,
     )
 
     dataset = data_loader.prepare_data()
@@ -81,6 +85,8 @@ def main() -> None:
     save_comparison_plot(results_df, plot_path)
     joblib.dump(best_model, model_path)
 
+    best = results_df.iloc[0]
+    LOGGER.info("Best model: %s, test F1 %.3f", best["model"], best["f1_score"])
     LOGGER.info("Saved ranked model results to %s", results_path)
     LOGGER.info("Saved comparison chart to %s", plot_path)
     LOGGER.info("Saved best model to %s", model_path)

@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoML for tables</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='3' y='5' width='26' height='22' fill='%23fff' stroke='%2393a69c'/><rect x='12' y='5' width='8' height='22' fill='%23d3ecdf' stroke='%230a7a50' stroke-width='2.5'/></svg>">
+<style>
+:root {
+  color-scheme: light;
+  --page: #f3f6f4; --surface: #ffffff; --ink: #14231c; --muted: #55675e; --line: #d2dcd6;
+  --pick: #0a7a50; --pick-wash: #dcf1e6; --on-pick: #ffffff; --dot: #93a69c; --error: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #111a16; --surface: #18241e; --ink: #e7efea; --muted: #9db0a5; --line: #2e3e36;
+    --pick: #35b37f; --pick-wash: #173d2c; --on-pick: #06150e; --dot: #6f8379; --error: #ff9c93;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 1rem/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+main { max-width: 1120px; margin: 0 auto; padding: 1.25rem 1.5rem 5rem; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-bottom: 2.75rem; }
+h1 { font-size: 1.0625rem; font-weight: 600; margin: 0 auto 0 0; }
+h2 { font: 600 clamp(1.75rem, 3.6vw, 2.5rem)/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -.02em; margin: 0 0 .5rem; text-wrap: balance; }
+h3 { font-size: 1.125rem; font-weight: 600; margin: 0 0 .25rem; }
+p { margin: 0 0 1rem; max-width: 68ch; }
+.muted { color: var(--muted); }
+.error { color: var(--error); font-weight: 600; }
+section + section { margin-top: 3.5rem; }
+
+button, .button { font: inherit; font-weight: 600; cursor: pointer; border-radius: 5px; padding: .5rem 1rem; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); }
+.button:hover, button:hover { border-color: var(--muted); }
+.primary { background: var(--pick); border-color: var(--pick); color: var(--on-pick); padding: .7rem 1.5rem; }
+button:disabled { cursor: default; opacity: .5; }
+:focus-visible, .button:focus-within { outline: 3px solid var(--pick); outline-offset: 2px; }
+.button input { position: absolute; opacity: 0; width: 1px; }
+
+.sheet { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); margin: 1.25rem 0; }
+.sheet table { border-collapse: separate; border-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sheet th, .sheet td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; padding: 0; max-width: 220px; }
+.sheet td { padding: .4rem .75rem; overflow: hidden; text-overflow: ellipsis; }
+.sheet th button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; background: none; padding: .5rem .75rem; line-height: 1.3; }
+.sheet th small { display: block; font-weight: 400; color: var(--muted); }
+.sheet th button:not(:disabled):hover { background: var(--pick-wash); }
+.sheet th button:focus-visible { outline-offset: -3px; }
+.sheet .picked { background: var(--pick-wash); border-left: 2.5px solid var(--pick); border-right: 2.5px solid var(--pick); }
+.sheet thead .picked { border-top: 2.5px solid var(--pick); }
+.sheet tbody tr:last-child .picked { border-bottom: 2.5px solid var(--pick); }
+.go { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.25rem; }
+.go p { margin: 0; }
+
+#board { margin: 1.5rem 0 0; }
+.lane { display: grid; grid-template-columns: 190px minmax(0, 1fr) 64px; align-items: center; gap: 1rem; border-bottom: 1px solid var(--line); min-height: 52px; }
+.lane strong { font-weight: 500; }
+.lane .score { text-align: right; font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.lane.winner strong, .lane.winner .score { font-weight: 700; }
+.lane.winner { background: linear-gradient(var(--pick-wash), var(--pick-wash)) no-repeat; box-shadow: -12px 0 0 var(--pick-wash), 12px 0 0 var(--pick-wash); }
+.lane svg { display: block; width: 100%; height: 36px; overflow: visible; }
+.lane.waiting { color: var(--muted); }
+.axis { border: 0; min-height: 28px; }
+svg text { fill: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.key { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; font-size: .875rem; color: var(--muted); margin: .75rem 0 0; }
+.key i { display: inline-block; vertical-align: middle; margin-right: .5rem; background: var(--dot); }
+.key .fold { width: 9px; height: 9px; border-radius: 50%; }
+.key .mean { width: 4px; height: 18px; background: var(--ink); border-radius: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .working { animation: pulse 1.4s ease-in-out infinite alternate; }
+  @keyframes pulse { to { opacity: .45; } }
+}
+
+.check { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem 3.5rem; align-items: start; margin-top: 1.5rem; }
+.plain { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.plain th, .plain td { text-align: right; font-weight: 400; padding: .5rem 0 .5rem 1rem; border-bottom: 1px solid var(--line); }
+.plain th:first-child { text-align: left; padding-left: 0; }
+.plain thead th { color: var(--muted); font-size: .875rem; }
+.plain td.big { font-size: 1.25rem; font-weight: 600; }
+.scroll { overflow-x: auto; }
+.matrix { border-collapse: separate; border-spacing: 3px; font-variant-numeric: tabular-nums; }
+.matrix th { font-weight: 400; color: var(--muted); text-align: left; padding: .25rem .75rem .25rem 0; font-size: .9375rem; }
+.matrix td { min-width: 84px; height: 60px; text-align: center; font-size: 1.25rem; background: var(--surface); }
+.matrix td.right { background: var(--pick-wash); font-weight: 700; }
+.matrix.many td { min-width: 44px; height: 40px; font-size: 1rem; }
+summary { cursor: pointer; width: fit-content; margin: 2rem 0 .5rem; }
+@media (max-width: 720px) {
+  main { padding: 1rem 1rem 3rem; }
+  header { margin-bottom: 2rem; }
+  .check { grid-template-columns: minmax(0, 1fr); }
+  .lane { grid-template-columns: minmax(0, 1fr) auto; gap: 0 1rem; padding: .5rem 0; }
+  .lane .strip { grid-row: 2; grid-column: 1 / -1; padding: 0 8px; }
+  .axis > :not(.strip) { display: none; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>AutoML for tables</h1>
+    <button type="button" id="sample">Use the sample data</button>
+    <label class="button">Open a CSV<input type="file" id="file" accept=".csv,text/csv"></label>
+  </header>
+
+  <section aria-labelledby="pick-title">
+    <h2 id="pick-title">Pick the column to predict</h2>
+    <p id="about" class="muted" role="status">Loading the sample data</p>
+    <div class="sheet" id="sheet" tabindex="0" aria-label="First rows of your data"></div>
+    <div class="go">
+      <button type="button" class="primary" id="run" disabled>Compare models</button>
+      <p id="status" role="status"></p>
+    </div>
+  </section>
+
+  <section id="results" hidden aria-labelledby="result-title">
+    <h2 id="result-title" aria-live="polite"></h2>
+    <p id="result-text" class="muted"></p>
+    <div id="board"></div>
+    <p class="key"><span><i class="fold"></i>One of 5 practice rounds</span><span><i class="mean"></i>Average, which decides the winner</span></p>
+  </section>
+
+  <section id="final" hidden aria-labelledby="final-title">
+    <h2 id="final-title"></h2>
+    <p id="final-text" class="muted"></p>
+    <div class="check">
+      <div>
+        <h3>What it got right and wrong</h3>
+        <div class="scroll"><table class="matrix" id="matrix"></table></div>
+      </div>
+      <div>
+        <h3>Scores on those rows</h3>
+        <table class="plain"><tbody id="scores"></tbody></table>
+      </div>
+    </div>
+    <details>
+      <summary>Show every model's numbers</summary>
+      <div class="scroll"><table class="plain"><thead><tr><th scope="col">Model</th><th scope="col">Practice F1</th><th scope="col">Spread</th><th scope="col">Test F1</th><th scope="col">Test accuracy</th><th scope="col">Test ROC-AUC</th><th scope="col">Best settings</th></tr></thead><tbody id="all"></tbody></table></div>
+    </details>
+    <p class="muted" style="margin-top:1.5rem">The winning model is saved as models/best_model.pkl in the project folder.</p>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const NAMES = { LogisticRegression: "Logistic regression", RandomForest: "Random forest", GradientBoosting: "Gradient boosting", SVM: "Support vector machine", KNN: "Nearest neighbours" };
+const score = v => v.toFixed(3);
+const count = (n, word) => `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
+let csv = null, table = null, target = null, busy = false, isSample = false, run = null;
+
+function make(parent, name, text, className) {
+  const node = parent.appendChild(document.createElement(name));
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+function draw(parent, name, attributes, text) {
+  const node = parent.appendChild(document.createElementNS(NS, name));
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function say(id, text, error) { $(id).textContent = text; $(id).className = error ? "error" : "muted"; }
+
+async function post(path, body) {
+  let response;
+  try {
+    response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch { throw new Error("The app isn't running. Start it with: python src/app.py"); }
+  if (!response.ok) throw new Error((await response.json()).error);
+  return response;
+}
+
+async function load(text, name, sample = false) {
+  if (busy) return;
+  try {
+    const result = await (await post("/api/preview", { csv: text })).json();
+    csv = text; table = result; isSample = sample; target = null;
+    const usable = table.columns.filter(c => c.usable);
+    $("results").hidden = $("final").hidden = true;
+    say("about", `${name}: ${count(table.rows, "row")}, ${count(table.columns.length, "column")}.` + (usable.length
+      ? " Only columns with 2 to 20 different values can be predicted." : " No column has 2 to 20 different values, so there is nothing to predict here."), !usable.length);
+    say("status", "");
+    drawSheet();
+    // labels usually sit in the last column
+    if (usable.length && usable.at(-1) === table.columns.at(-1)) pick(usable.at(-1).name);
+    else pick(null);
+  } catch (error) { say("about", error.message, true); }
+}
+
+function drawSheet() {
+  const sheet = $("sheet");
+  sheet.replaceChildren();
+  const grid = make(sheet, "table"), head = make(make(grid, "thead"), "tr"), body = make(grid, "tbody");
+  for (const column of table.columns) {
+    const button = make(make(head, "th"), "button", column.name);
+    button.type = "button"; button.disabled = !column.usable;
+    button.setAttribute("aria-pressed", "false");
+    make(button, "small", count(column.distinct, "value"));
+    button.addEventListener("click", () => busy || pick(column.name));
+  }
+  for (const row of table.sample) {
+    const tr = make(body, "tr");
+    row.forEach(cell => make(tr, "td", cell).title = cell);
+  }
+}
+
+function pick(name) {
+  target = name;
+  const index = table.columns.findIndex(c => c.name === name);
+  for (const row of $("sheet").querySelectorAll("tr")) [...row.children].forEach((cell, i) => cell.classList.toggle("picked", i === index));
+  $("sheet").querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-pressed", i === index));
+  $("run").disabled = index < 0;
+  if (index < 0) return;
+  const cell = $("sheet").querySelector("th.picked"), sheet = $("sheet");
+  if (cell.offsetLeft < sheet.scrollLeft || cell.offsetLeft + cell.offsetWidth > sheet.scrollLeft + sheet.clientWidth) sheet.scrollLeft = cell.offsetLeft - sheet.clientWidth / 2;
+  say("status", `Predicting “${name}” from the other ${count(table.columns.length - 1, "column")}.` + (isSample && name === "target" ? " In the sample, 0 is a malignant tumour and 1 is benign." : ""));
+}
+
+async function compare() {
+  busy = true;
+  $("run").disabled = $("sample").disabled = $("file").disabled = true;
+  run = { models: [], names: [], target };
+  say("status", "Getting the data ready");
+  try {
+    const reader = (await post("/api/train", { csv, target })).body.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const lines = (rest + value).split("\n");
+      rest = lines.pop();
+      lines.filter(Boolean).forEach(line => receive(JSON.parse(line)));
+    }
+    if (!run.final) throw new Error("The comparison stopped early. Check the terminal, then try again.");
+    say("status", "");
+  } catch (error) {
+    say("status", error.message, true);
+    if (!run.final) $("results").hidden = !run.models.length;
+  }
+  busy = false;
+  $("run").disabled = $("sample").disabled = $("file").disabled = false;
+}
+
+function receive(message) {
+  if (message.error) throw new Error(message.error);
+  if (message.start) {
+    Object.assign(run, message.start, { names: message.start.models, models: [] });
+    $("final").hidden = true; $("results").hidden = false;
+  }
+  if (message.model) run.models.push(message.model);
+  if (message.final) run.final = message.final;
+  drawBoard();
+  if (message.start) $("results").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  if (run.final) drawFinal();
+}
+
+function drawBoard() {
+  const done = [...run.models];
+  if (run.final) done.sort((a, b) => b.cv_mean_f1 - a.cv_mean_f1);
+  const waiting = run.names.filter(name => !done.some(m => m.model === name));
+  $("result-title").textContent = run.final ? `${NAMES[run.final.model]} wins` : `Comparing ${run.names.length} models`;
+  $("result-text").textContent = `Each model practised on ${count(run.train_rows, "row")}, in 5 rounds, and was scored on the part left out each time. ` +
+    (run.positive === null ? "The score is F1, averaged over all classes: 1 is perfect." : `The score is F1 for finding “${run.positive}”: 1 is perfect.`);
+
+  const board = $("board");
+  board.replaceChildren();
+  const lowest = Math.min(...done.flatMap(m => m.cv_fold_f1), 0.95);
+  const step = 1 - lowest > 0.5 ? 0.2 : 1 - lowest > 0.2 ? 0.1 : 1 - lowest > 0.1 ? 0.05 : 0.02;
+  const low = Math.max(0, Math.floor(lowest / step + 1e-9) * step);
+  const strip = lane => {
+    const holder = make(lane, "div", undefined, "strip"), svg = draw(holder, "svg", {});
+    const width = Math.max(holder.clientWidth - 2 * parseFloat(getComputedStyle(holder).paddingLeft), 100);
+    svg.setAttribute("viewBox", `0 0 ${width} 36`);
+    const x = v => 6 + (v - low) / (1 - low) * (width - 12);
+    const marks = []; for (let t = low; t <= 1 + 1e-9; t += step) marks.push(t);
+    return { svg, x, marks: width < 420 ? marks.filter((_, i) => (marks.length - 1 - i) % 2 === 0) : marks };
+  };
+  for (const model of done) {
+    const won = model.model === run.final?.model, lane = make(board, "div", undefined, "lane" + (won ? " winner" : ""));
+    make(lane, "strong", NAMES[model.model]);
+    const { svg, x, marks } = strip(lane);
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", `Rounds: ${model.cv_fold_f1.map(score).join(", ")}`);
+    for (const t of marks) draw(svg, "line", { x1: x(t), x2: x(t), y1: 0, y2: 36, stroke: "var(--line)" });
+    model.cv_fold_f1.forEach((f, i) => draw(draw(svg, "circle", { cx: x(f), cy: 18, r: 5, fill: "var(--dot)", "fill-opacity": .75 }), "title", {}, `Round ${i + 1}: ${score(f)}`));
+    draw(svg, "rect", { x: x(model.cv_mean_f1) - 2, y: 5, width: 4, height: 26, rx: 2, fill: won ? "var(--pick)" : "var(--ink)" });
+    make(lane, "span", score(model.cv_mean_f1), "score");
+  }
+  waiting.forEach((name, i) => {
+    const lane = make(board, "div", undefined, "lane waiting" + (i ? "" : " working"));
+    make(lane, "strong", NAMES[name]);
+    make(lane, "span", i ? "Waiting" : "Tuning and scoring");
+  });
+  if (done.length) {
+    const axis = make(board, "div", undefined, "lane axis");
+    make(axis, "span");
+    const { svg, x, marks } = strip(axis);
+    marks.forEach(t => draw(svg, "text", { x: x(t), y: 16, "text-anchor": "middle" }, t.toFixed(2)));
+    make(axis, "span");
+  }
+}
+
+function drawFinal() {
+  const { model, classes, confusion } = run.final, winner = run.models.find(m => m.model === model);
+  const right = confusion.reduce((sum, row, i) => sum + row[i], 0);
+  $("final-title").textContent = `It got ${right.toLocaleString("en")} of ${run.test_rows.toLocaleString("en")} new rows right`;
+  $("final-text").textContent = "These rows were set aside before the comparison and played no part in choosing the winner, so this is the fairest estimate of how it will do on new data.";
+
+  const matrix = $("matrix");
+  matrix.replaceChildren(); matrix.classList.toggle("many", classes.length > 3);
+  const head = make(make(matrix, "thead"), "tr"), body = make(matrix, "tbody");
+  make(head, "td").style.cssText = "background:none;height:auto;min-width:0";
+  classes.forEach(c => make(head, "th", `Predicted ${c}`).scope = "col");
+  confusion.forEach((row, i) => {
+    const tr = make(body, "tr");
+    make(tr, "th", `Actually ${classes[i]}`).scope = "row";
+    row.forEach((n, j) => make(tr, "td", n.toLocaleString("en"), i === j ? "right" : ""));
+  });
+
+  const found = `“${run.positive}”`;
+  $("scores").replaceChildren();
+  for (const [name, value] of [["Accuracy: share of rows it got right", winner.accuracy], [run.positive === null ? "Precision: how often it is right when it names each class" : `Precision: how often it is right when it says ${found}`, winner.precision],
+    [run.positive === null ? "Recall: share of each class it finds" : `Recall: share of ${found} rows it finds`, winner.recall], ["F1: balance of precision and recall", winner.f1_score], ["ROC-AUC: how well it ranks the classes apart", winner.roc_auc]]) {
+    const tr = make($("scores"), "tr");
+    make(tr, "th", name).scope = "row"; make(tr, "td", score(value), "big");
+  }
+  $("all").replaceChildren();
+  for (const m of [...run.models].sort((a, b) => b.cv_mean_f1 - a.cv_mean_f1)) {
+    const tr = make($("all"), "tr"), settings = Object.entries(m.best_params).map(([k, v]) => `${k.replace("classifier__", "")} ${v ?? "none"}`).join(", ");
+    make(tr, "th", NAMES[m.model]).scope = "row";
+    [score(m.cv_mean_f1), `±${score(m.cv_std_f1)}`, score(m.f1_score), score(m.accuracy), score(m.roc_auc), settings].forEach(v => make(tr, "td", v));
+  }
+  $("final").hidden = false;
+}
+
+async function loadSample() { await load(await (await fetch("/sample.csv")).text(), "Sample: breast tumour measurements", true); }
+$("sample").addEventListener("click", loadSample);
+$("file").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  if (file) await load(await file.text(), file.name);
+  event.target.value = "";
+});
+$("run").addEventListener("click", compare);
+let lastWidth = innerWidth;
+addEventListener("resize", () => { if (innerWidth !== lastWidth && run?.names.length && !$("results").hidden) drawBoard(); lastWidth = innerWidth; });
+loadSample();
+</script>
+</body>
+</html>

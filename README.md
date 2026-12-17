@@ -4,7 +4,7 @@
 ![scikit-learn](https://img.shields.io/badge/scikit--learn-GridSearchCV-F7931E?logo=scikitlearn&logoColor=white)
 [![CI](https://github.com/SenCruCiAl/AutoML-Pipeline-Generator-for-Tabular-Data/actions/workflows/ci.yml/badge.svg)](https://github.com/SenCruCiAl/AutoML-Pipeline-Generator-for-Tabular-Data/actions)
 
-A production-ready Python project that automates model building for tabular classification datasets. It performs preprocessing, model generation, hyperparameter tuning, evaluation, ranking, visualization, and best-model persistence through a command-line interface.
+Give it a CSV and the column to predict. It cleans the data, tunes and compares five classifiers, checks the winner on unseen rows and saves it. Use it in the browser or from the command line.
 
 ## Project Overview
 
@@ -17,9 +17,9 @@ This project takes a CSV dataset and target column, then:
    - Numeric standardization
 3. Generates multiple candidate ML models.
 4. Runs `GridSearchCV` for each candidate.
-5. Evaluates all models with key metrics.
-6. Ranks models and saves results to disk.
-7. Selects and persists the best model by **F1 score**.
+5. Selects the best model by **cross-validated F1** on the training rows.
+6. Scores the models on held-out test rows, which play no part in the choice.
+7. Saves the ranking and the best model to disk.
 
 ## Architecture
 
@@ -32,7 +32,11 @@ This project takes a CSV dataset and target column, then:
 │   ├── model_generator.py
 │   ├── evaluator.py
 │   ├── utils.py
+│   ├── app.py
 │   └── main.py
+├── web/
+│   └── index.html
+├── tests/
 ├── results/
 ├── models/
 ├── requirements.txt
@@ -48,6 +52,7 @@ This project takes a CSV dataset and target column, then:
 - `evaluator.py`: Grid-search training, cross-validation, and metric computation.
 - `utils.py`: Logging setup and filesystem helpers.
 - `main.py`: CLI entrypoint orchestrating end-to-end workflow.
+- `app.py`: Local web server for `web/index.html`, using only the Python standard library.
 
 ## Installation
 
@@ -58,6 +63,17 @@ pip install -r requirements.txt
 ```
 
 ## How to Run
+
+### In the browser
+
+```bash
+python src/app.py
+```
+
+Open http://127.0.0.1:8060, choose a CSV (or keep the sample), click the column to predict and compare the models.
+Scores appear as each model finishes. The page only runs on your computer, and handles files up to 10,000 rows and 20 MB.
+
+### From the command line
 
 From the repository root:
 
@@ -78,13 +94,15 @@ python src/main.py --data data/breast_cancer.csv --target target
 
 ## Results (bundled breast-cancer dataset, 569 rows)
 
-| Model | Accuracy | F1 | ROC-AUC | CV F1 |
+| Model | CV F1 (decides the winner) | Test F1 | Test accuracy | Test ROC-AUC |
 |---|---|---|---|---|
-| KNN | 0.974 | 0.980 | 0.988 | 0.978 |
-| LogisticRegression | 0.974 | 0.979 | 0.996 | 0.985 |
-| SVM | 0.974 | 0.979 | 0.995 | 0.981 |
-| RandomForest | 0.956 | 0.966 | 0.993 | 0.967 |
-| GradientBoosting | 0.947 | 0.959 | 0.991 | 0.977 |
+| **LogisticRegression** | **0.985** | 0.979 | 0.974 | 0.996 |
+| SVM | 0.981 | 0.979 | 0.974 | 0.995 |
+| KNN | 0.977 | 0.980 | 0.974 | 0.988 |
+| GradientBoosting | 0.977 | 0.959 | 0.947 | 0.991 |
+| RandomForest | 0.967 | 0.966 | 0.956 | 0.993 |
+
+The top scores are close, so on this dataset several models would do about equally well.
 
 ![Model comparison](docs/model_comparison.png)
 
@@ -93,7 +111,7 @@ python src/main.py --data data/breast_cancer.csv --target target
 After successful execution:
 
 - `results/results.csv`: Ranked model comparison table.
-- `results/model_comparison.png`: F1 score comparison bar chart.
+- `results/model_comparison.png`: F1 of each cross-validation fold, with the mean.
 - `models/best_model.pkl`: Persisted best model.
 
 Example result table columns:
@@ -107,6 +125,19 @@ Example result table columns:
 - `roc_auc`
 - `cv_mean_f1`
 - `cv_std_f1`
+- `cv_fold_f1`
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest tests
+```
+
+## Limits
+
+- Classification only: the target needs 2 to 20 different values.
+- With two classes, F1 counts the last one in sorted order as positive. With more, it averages over all classes.
 
 ## Future Improvements
 
@@ -114,7 +145,6 @@ Example result table columns:
 - Add experiment tracking (e.g., MLflow).
 - Introduce parallelized model search strategies (RandomizedSearchCV/Optuna).
 - Export automated HTML reports.
-- Add unit tests (a CI smoke test already runs the pipeline end-to-end).
 
 ## Notes
 

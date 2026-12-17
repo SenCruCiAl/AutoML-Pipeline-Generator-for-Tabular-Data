@@ -6,6 +6,8 @@
 
 Give it a CSV and the column to predict. It cleans the data, tunes and compares five classifiers, checks the winner on unseen rows and saves it. Use it in the browser or from the command line.
 
+![The web page: five models ranked by score with logistic regression first, then its results on 114 unseen rows](docs/screenshot.png)
+
 ## Project Overview
 
 This project takes a CSV dataset and target column, then:
@@ -70,8 +72,15 @@ pip install -r requirements.txt
 python src/app.py
 ```
 
-Open http://127.0.0.1:8060, choose a CSV (or keep the sample), click the column to predict and compare the models.
-Scores appear as each model finishes. The page only runs on your computer, and handles files up to 10,000 rows and 20 MB.
+Open http://127.0.0.1:8060, then:
+
+1. Choose a CSV, or keep the breast-cancer sample.
+2. Click the column to predict. Columns with 2 to 20 different values can be chosen.
+3. Select **Compare models**. Each model's five cross-validation scores appear as it finishes (about 25 seconds in total for the sample).
+4. Read the final check: what the winner got right and wrong on rows it had never seen.
+
+The winner is saved to `models/best_model.pkl`. The page runs only on your computer, and handles files up to 10,000 rows
+and 20 MB.
 
 ### From the command line
 
